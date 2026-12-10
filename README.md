@@ -26,7 +26,7 @@ The server routes each request to SourceKit-LSP and returns the **compiler's** a
 
 In short, it turns "guessing from text" into "querying the compiler."
 
-The server is deliberately small: it wraps only the operations that genuinely require a language server. Anything an LLM already does well from source text — summaries, explanations, code generation — is intentionally left to the client, which keeps every tool grounded in real compiler semantics.
+The server is small on purpose. It wraps only the operations that need a language server. The server leaves to the client the work that an LLM already does well from source text, such as summaries, explanations, and code generation. Thus every tool stays based on real compiler semantics.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ The server is deliberately small: it wraps only the operations that genuinely re
 - Swift 5.9 or later to build
 - `sourcekit-lsp` available through Xcode or on `PATH` (bundled with the toolchain)
 
-Every tool depends on SourceKit-LSP. The core navigation tools work with any recent toolchain; the index-backed tools (`search_workspace_symbols`, `rename_symbol`, `call_hierarchy`, `type_hierarchy`, `get_implementations`) and `code_actions` fix-its are best with a current toolchain (Xcode 16 / Swift 6 or later), which ships the background indexing they rely on.
+Every tool depends on SourceKit-LSP. The core navigation tools work with any recent toolchain. The index-backed tools (`search_workspace_symbols`, `rename_symbol`, `call_hierarchy`, `type_hierarchy`, `get_implementations`) and the `code_actions` fix-its work best with a current toolchain (Xcode 16 / Swift 6 or later). That toolchain includes the background indexing that these tools need.
 
 ## Installation
 
@@ -87,7 +87,7 @@ This works with any local MCP client, including Claude Code / Claude Desktop and
 
 ## Tools
 
-The navigation, inspection, structure and editing tools are backed by SourceKit-LSP; the availability tools use the compiler and SDKs of the active Xcode. Line and character arguments are **0-based**.
+SourceKit-LSP provides the navigation, inspection, structure, and editing tools. The availability tools use the compiler and the SDKs of the active Xcode. Line and character arguments are **0-based**.
 
 **Navigation & search**
 
@@ -152,7 +152,7 @@ How the availability tools work:
 
 The server also implements `initialize`, `tools/list`, `tools/call`, `resources/list`, and `resources/read`, and exposes a `swift://workspace` resource describing the active workspace.
 
-> The index-backed tools rely on SourceKit-LSP's global index. Right after startup the index may still be building, so these tools wait a bounded amount of time for it to become ready before returning. The server also warms the index up in the background when it starts, so the first call is not penalized. `rename_symbol` and an applied `code_actions` modify files on disk.
+> The index-backed tools use the global index of SourceKit-LSP. Right after startup, the index may still be building. These tools then wait, for a limited time, until the index is ready. At startup, the server also starts to build the index in the background, so the first call is not slower than the others. `rename_symbol` and an applied `code_actions` change files on disk.
 
 ## Languages
 
