@@ -52,11 +52,18 @@ public actor APIAvailabilityService {
 
     /// Type-check `filePath` for `platform` at `minimumVersion` and report
     /// the API uses that need a newer OS or are deprecated there.
+    ///
+    /// With `includeNewerDeprecations`, the file is also type-checked at the
+    /// SDK's newest version, to find APIs that still work at `minimumVersion`
+    /// but are deprecated in a newer OS. Code in the `else` branch of a
+    /// matching `if #available` is not reported, because the compiler knows
+    /// it only runs on older versions.
     public func check(
         filePath: String,
         minimumVersion: String,
         platform: ApplePlatform = .iOS,
-        moduleFiles: [String]? = nil
+        moduleFiles: [String]? = nil,
+        includeNewerDeprecations: Bool = true
     ) async throws -> AvailabilityReport {
         guard let version = normalizedVersion(minimumVersion) else {
             throw APIAvailabilityError.invalidVersion(minimumVersion)
@@ -98,26 +105,52 @@ public actor APIAvailabilityService {
             break
         }
 
-        let output = try await ToolRunner.run(
-            "/usr/bin/xcrun",
-            [
-                "swiftc", "-typecheck", "-parse-as-library", "-diagnostic-style=llvm",
-                "-module-name", unit.moduleName,
-                "-sdk", sdk.path,
-                "-target", platform.targetTriple(version: version),
-            ] + searchPaths.flatMap { ["-I", $0.path, "-F", $0.path] } + unit.sources.map(\.path)
-        )
+        let typecheck = { (target: String) in
+            try await ToolRunner.run(
+                "/usr/bin/xcrun",
+                [
+                    "swiftc", "-typecheck", "-parse-as-library", "-diagnostic-style=llvm",
+                    // Without this, the driver stops after the first file with errors, so
+                    // errors in the checked file can be hidden by errors in another file.
+                    "-continue-building-after-errors",
+                    "-module-name", unit.moduleName,
+                    "-sdk", sdk.path,
+                    "-target", platform.targetTriple(version: target),
+                ] + searchPaths.flatMap { ["-I", $0.path, "-F", $0.path] } + unit.sources.map(\.path)
+            )
+        }
 
+        let output = try await typecheck(version)
         let parsed = AvailabilityDiagnosticParser.parse(output.stderr + "\n" + output.stdout, platform: platform)
         let focus = file.resolvingSymlinksInPath().path
+        let isFocus = { (issue: AvailabilityIssue) in
+            URL(fileURLWithPath: issue.file).resolvingSymlinksInPath().path == focus
+        }
+
+        var newerDeprecations: [AvailabilityIssue] = []
+        let latest = normalizedVersion(sdk.version)
+        if includeNewerDeprecations, let latest, versionPrecedes(version, latest) {
+            let newer = try await typecheck(latest)
+            let newerParsed = AvailabilityDiagnosticParser.parse(
+                newer.stderr + "\n" + newer.stdout, platform: platform)
+            newerDeprecations = newerParsed.issues.filter { issue in
+                guard isFocus(issue), case .deprecated(let since, _) = issue.kind, let since else {
+                    return false
+                }
+                return versionPrecedes(version, since)
+            }
+        }
+
         return AvailabilityReport(
             platform: platform,
             minimumVersion: version,
             file: filePath,
             compiledFileCount: unit.sources.count,
-            issues: parsed.issues.filter { URL(fileURLWithPath: $0.file).resolvingSymlinksInPath().path == focus },
+            issues: parsed.issues.filter(isFocus),
             otherErrors: parsed.otherErrors,
             missingModules: parsed.missingModules,
+            newerDeprecations: newerDeprecations,
+            latestVersion: latest,
             notes: notes
         )
     }
@@ -149,7 +182,9 @@ public actor APIAvailabilityService {
                             filePath: filePath,
                             minimumVersion: version,
                             platform: platform,
-                            moduleFiles: moduleFiles
+                            moduleFiles: moduleFiles,
+                            // Each checked version already reports its own deprecations.
+                            includeNewerDeprecations: false
                         )
                     )
                 }
@@ -239,11 +274,21 @@ public actor APIAvailabilityService {
         if let output, output.status != 0 {
             // Errors in the checked target are reported by the type-check itself;
             // only the dependencies' failures explain a missing module.
-            let targetDirectory = root.appendingPathComponent("Sources/\(target)/").path
+            // The compiler prints real paths (/private/tmp/...), while the package
+            // root may be a standardized or symlinked path (/tmp/...), so compare
+            // both sides after resolving symlinks.
+            let targetDirectory =
+                root.appendingPathComponent("Sources/\(target)", isDirectory: true)
+                .resolvingSymlinksInPath().path + "/"
+            let isInTarget: (String) -> Bool = { path in
+                let pathEnd = path.range(of: ":")?.lowerBound ?? path.endIndex
+                let resolved = URL(fileURLWithPath: String(path[..<pathEnd])).resolvingSymlinksInPath().path
+                return resolved.hasPrefix(targetDirectory)
+            }
             let log = Self.strippingTerminalColors(output.stdout + "\n" + output.stderr)
             let parsed = AvailabilityDiagnosticParser.parse(log, platform: platform)
-            let dependencyIssues = parsed.issues.filter { !$0.file.hasPrefix(targetDirectory) }
-            let dependencyErrors = parsed.otherErrors.filter { !$0.hasPrefix(targetDirectory) }
+            let dependencyIssues = parsed.issues.filter { !isInTarget($0.file) }
+            let dependencyErrors = parsed.otherErrors.filter { !isInTarget($0) }
 
             if !dependencyIssues.isEmpty || !dependencyErrors.isEmpty {
                 notes.append("Dependencies failed to build at \(platform.rawValue) \(version):")

@@ -12,6 +12,12 @@ public struct AvailabilityReport: Sendable {
     /// Imports that could not be resolved. The compiler stops at a missing
     /// module, so the rest of the file was not checked.
     public let missingModules: [String]
+    /// API uses that work at the deployment target but are deprecated in a
+    /// newer OS that the app also runs on. On those versions the code should
+    /// switch to the newer API with `if #available`.
+    public let newerDeprecations: [AvailabilityIssue]
+    /// The newest OS version of the SDK, used to find `newerDeprecations`.
+    public let latestVersion: String?
     public let notes: [String]
 
     public init(
@@ -22,6 +28,8 @@ public struct AvailabilityReport: Sendable {
         issues: [AvailabilityIssue],
         otherErrors: [String],
         missingModules: [String],
+        newerDeprecations: [AvailabilityIssue] = [],
+        latestVersion: String? = nil,
         notes: [String] = []
     ) {
         self.platform = platform
@@ -31,6 +39,8 @@ public struct AvailabilityReport: Sendable {
         self.issues = issues
         self.otherErrors = otherErrors
         self.missingModules = missingModules
+        self.newerDeprecations = newerDeprecations
+        self.latestVersion = latestVersion
         self.notes = notes
     }
 
@@ -104,6 +114,20 @@ public struct AvailabilityReport: Sendable {
             for issue in deprecations {
                 lines.append("  \(issue.line):\(issue.column) \(describe(issue))")
             }
+        }
+
+        if !newerDeprecations.isEmpty {
+            let latest = latestVersion.map { "\(platform.rawValue) \($0)" } ?? "newer \(platform.rawValue) versions"
+            lines.append("")
+            lines.append(
+                "⚠️ \(newerDeprecations.count) API use(s) work at \(target) but are deprecated in a newer \(platform.rawValue) (checked up to \(latest)):"
+            )
+            for issue in newerDeprecations {
+                lines.append("  \(issue.line):\(issue.column) \(describe(issue))")
+            }
+            lines.append(
+                "Fix: on the newer versions, use the replacement API in an `if #available(\(platform.rawValue) X, *)` branch, where X is the version in which the old API was deprecated. Keep the old code in the `else` branch for older versions. Then check again."
+            )
         }
 
         if !otherErrors.isEmpty {

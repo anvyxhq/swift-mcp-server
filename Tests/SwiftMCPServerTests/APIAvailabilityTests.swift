@@ -259,6 +259,92 @@ final class APIAvailabilityTests: XCTestCase {
 
     // MARK: - Against the installed SDK
 
+    func testReportListsAPIsDeprecatedInNewerVersions() {
+        let report = AvailabilityReport(
+            platform: .iOS,
+            minimumVersion: "13.0",
+            file: "A.swift",
+            compiledFileCount: 1,
+            issues: [],
+            otherErrors: [],
+            missingModules: [],
+            newerDeprecations: [
+                AvailabilityIssue(
+                    file: "A.swift", line: 6, column: 12, symbol: "contentEdgeInsets",
+                    kind: .deprecated(version: "15.0", message: "Use UIButton.Configuration"), message: "")
+            ],
+            latestVersion: "26.0"
+        )
+
+        XCTAssertTrue(report.blockingIssues.isEmpty)
+        XCTAssertTrue(report.summary.contains("✅"), report.summary)
+        XCTAssertTrue(report.summary.contains("deprecated in a newer iOS (checked up to iOS 26.0)"), report.summary)
+        XCTAssertTrue(report.summary.contains("'contentEdgeInsets' deprecated since iOS 15.0"), report.summary)
+        XCTAssertTrue(report.summary.contains("`if #available(iOS X, *)`"), report.summary)
+    }
+
+    func testCheckFindsNewerDeprecationsAndIgnoresErrorsInOtherFiles() async throws {
+        try requireIOSSDK()
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("APIAvailabilityTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // Sorted before the checked files, and fails at iOS 13. Its errors must
+        // not hide the errors in the checked files.
+        let other = directory.appendingPathComponent("AOther.swift")
+        try """
+        import UIKit
+
+        func makeOther() -> UIButton {
+            UIButton(configuration: .filled())
+        }
+        """.write(to: other, atomically: true, encoding: .utf8)
+
+        let old = directory.appendingPathComponent("OldButton.swift")
+        try """
+        import UIKit
+
+        func makeOldButton() -> UIButton {
+            let button = UIButton(type: .system)
+            button.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+            _ = UIButton.Configuration.plain()
+            return button
+        }
+        """.write(to: old, atomically: true, encoding: .utf8)
+
+        let guarded = directory.appendingPathComponent("GuardedButton.swift")
+        try """
+        import UIKit
+
+        func makeGuardedButton() -> UIButton {
+            if #available(iOS 15.0, *) {
+                var config = UIButton.Configuration.filled()
+                config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+                return UIButton(configuration: config)
+            } else {
+                let button = UIButton(type: .system)
+                button.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+                return button
+            }
+        }
+        """.write(to: guarded, atomically: true, encoding: .utf8)
+
+        let files = [other.path, old.path, guarded.path]
+        let service = APIAvailabilityService(
+            cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("APIAvailabilityTests-cache"))
+
+        let oldReport = try await service.check(filePath: old.path, minimumVersion: "13", moduleFiles: files)
+        XCTAssertEqual(oldReport.blockingIssues.map(\.symbol), ["Configuration"], oldReport.summary)
+        XCTAssertEqual(oldReport.newerDeprecations.map(\.symbol), ["contentEdgeInsets"], oldReport.summary)
+        XCTAssertEqual(oldReport.newerDeprecations.first?.line, 5)
+
+        let guardedReport = try await service.check(filePath: guarded.path, minimumVersion: "13", moduleFiles: files)
+        XCTAssertTrue(guardedReport.blockingIssues.isEmpty, guardedReport.summary)
+        XCTAssertTrue(guardedReport.newerDeprecations.isEmpty, guardedReport.summary)
+    }
+
     func testCheckAgainstInstalledIOSSDK() async throws {
         try requireIOSSDK()
 

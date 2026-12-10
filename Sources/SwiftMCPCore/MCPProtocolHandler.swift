@@ -270,7 +270,7 @@ public final class MCPProtocolHandler {
             Tool(
                 name: "check_availability",
                 description:
-                    "Check a Swift file against a minimum OS version (e.g. iOS 15): type-checks it with the real SDK at that deployment target and lists every API that needs a newer OS (wrap in `if #available` or raise the target), plus deprecated APIs. Use after writing code for apps that support older iOS versions. Compiles the file with the rest of its SwiftPM target or Xcode app folder.",
+                    "Check a Swift file against a minimum OS version (e.g. iOS 15): type-checks it with the real SDK at that deployment target and lists every API that needs a newer OS (wrap in `if #available` or raise the target), plus deprecated APIs. It also lists APIs that still work at the target but are deprecated in a newer OS: on those versions, switch to the replacement API in an `if #available` branch and keep the old code in `else`. Use after writing or editing code for apps that support older iOS versions, fix every reported item, then check again until the report is clean. Compiles the file with the rest of its SwiftPM target or Xcode app folder.",
                 inputSchema: [
                     "type": "object",
                     "properties": [
