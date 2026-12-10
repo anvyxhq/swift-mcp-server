@@ -933,7 +933,10 @@ actor SourceKitLSPClient {
             }
 
             do {
-                let message = try JSONDecoder().decode(JSONObject.self, from: body)
+                guard let message = try JSONValue(jsonData: body).objectValue else {
+                    logger.error("SourceKit-LSP sent a payload that is not a JSON object")
+                    continue
+                }
                 handleMessage(message)
             } catch {
                 logger.error("Failed to decode SourceKit-LSP payload: \(error)")

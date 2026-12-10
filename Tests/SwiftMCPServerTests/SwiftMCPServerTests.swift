@@ -208,6 +208,22 @@ final class SwiftMCPServerTests: XCTestCase {
         XCTAssertFalse(edits.isEmpty)
     }
 
+    func testJSONValueParsesEveryValueType() throws {
+        let data = Data(
+            #"{"jsonrpc":"2.0","id":7,"ratio":0.5,"ok":true,"none":null,"items":[1,"a",false],"nested":{"k":"v"}}"#
+                .utf8)
+        let object = try XCTUnwrap(JSONValue(jsonData: data).objectValue)
+
+        XCTAssertEqual(object["jsonrpc"], .string("2.0"))
+        XCTAssertEqual(object["id"], .integer(7))
+        XCTAssertEqual(object["ratio"], .double(0.5))
+        XCTAssertEqual(object["ok"], .bool(true))
+        XCTAssertEqual(object["none"], .null)
+        XCTAssertEqual(object["items"], .array([.integer(1), .string("a"), .bool(false)]))
+        XCTAssertEqual(object["nested"], .object(["k": .string("v")]))
+        XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: data), .object(object))
+    }
+
     func testDiagnosticsUseSourceKitLSP() async throws {
         try XCTSkipUnless(sourceKitLSPAvailable())
 

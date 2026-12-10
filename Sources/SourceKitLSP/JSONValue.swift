@@ -17,12 +17,11 @@ public enum JSONValue: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
 
+        // Scalars first: a failed attempt to decode a container can leave some
+        // JSONDecoder versions (Xcode 26.6) reporting that error even after a
+        // later attempt succeeds.
         if container.decodeNil() {
             self = .null
-        } else if let value = try? container.decode(JSONObject.self) {
-            self = .object(value)
-        } else if let value = try? container.decode([JSONValue].self) {
-            self = .array(value)
         } else if let value = try? container.decode(String.self) {
             self = .string(value)
         } else if let value = try? container.decode(Bool.self) {
@@ -31,6 +30,10 @@ public enum JSONValue: Codable, Sendable, Equatable {
             self = .integer(value)
         } else if let value = try? container.decode(Double.self) {
             self = .double(value)
+        } else if let value = try? container.decode(JSONObject.self) {
+            self = .object(value)
+        } else if let value = try? container.decode([JSONValue].self) {
+            self = .array(value)
         } else {
             throw DecodingError.typeMismatch(
                 JSONValue.self,
@@ -60,6 +63,33 @@ public enum JSONValue: Codable, Sendable, Equatable {
             try container.encode(value)
         case .null:
             try container.encodeNil()
+        }
+    }
+
+    /// Parse JSON data with `JSONSerialization`, which does not depend on
+    /// `JSONDecoder` trying one type after another.
+    public init(jsonData data: Data) throws {
+        self.init(any: try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
+    }
+
+    init(any value: Any) {
+        switch value {
+        case let object as [String: Any]:
+            self = .object(object.mapValues(JSONValue.init(any:)))
+        case let array as [Any]:
+            self = .array(array.map(JSONValue.init(any:)))
+        case let string as String:
+            self = .string(string)
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                self = .bool(number.boolValue)
+            } else if CFNumberIsFloatType(number) {
+                self = .double(number.doubleValue)
+            } else {
+                self = .integer(number.intValue)
+            }
+        default:
+            self = .null
         }
     }
 
